@@ -1,0 +1,32 @@
+{
+  "name": "asistente-laboral",
+  "version": "1.0.0",
+  "description": "Asistente RAG que responde preguntas sobre el Código Sustantivo del Trabajo de Colombia citando el artículo exacto",
+  "scripts": {
+    "test": "vitest run",
+    "descargar": "tsx src/descargar.ts",
+    "preparar": "tsx src/preparar.ts",
+    "indexar": "tsx src/indexar.ts",
+    "preguntar": "tsx src/preguntar.ts",
+    "evaluar": "tsx src/evaluar.ts",
+    "typecheck": "tsc"
+  },
+  "author": "Jonathan Mena Ríos",
+  "license": "MIT",
+  "type": "module",
+  "devDependencies": {
+    "@types/node": "^26.6.5",
+    "@types/pg": "^8.11.10",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.0.3"
+  },
+  "dependencies": {
+    "@langchain/anthropic": "^1.5.12",
+    "@langchain/core": "^1.2.17",
+    "dotenv": "^18.0.7",
+    "node-html-parser": "^7.0.1",
+    "pg": "^8.13.1",
+    "zod": "^4.6.5"
+  }
+}

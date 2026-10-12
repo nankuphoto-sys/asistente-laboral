@@ -1,0 +1,4 @@
+node_modules/
+.env
+fuentes/html/
+salidas/
