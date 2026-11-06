@@ -17,16 +17,21 @@ export interface Articulo {
 /** Nombre del enlace de un artículo: "186", "185-A" o, en algunos agregados recientes, "167A". */
 const NUMERO_ARTICULO = /^\d+-?[A-Z]?$/;
 
-/** "167A" -> "167-A", para que todos los artículos con letra se escriban igual. */
-export const normalizarNumero = (n: string) => n.toUpperCase().replace(/^(\d+)-?([A-Z])$/, "$1-$2");
+/**
+ * Forma única de escribir el número de un artículo: "art. 167A", "Artículo 167 - a" y "167-A" -> "167-A".
+ * La usan el parser, la búsqueda y la verificación de citas.
+ */
+export function normalizarNumero(n: string): string {
+  const sinPrefijo = n.replace(/^\s*art(?:[ií]culos?|s?\.)?\s*/i, "").trim().toUpperCase();
+  return sinPrefijo.replace(/^(\d+)\s*-?\s*([A-Z])$/, "$1-$2");
+}
 const DIVISION = /^(PARTE|TITULO|CAPITULO)/i;
 
 /** Texto plano: entidades decodificadas, sin las llaves que usa el Senado para términos ajustados ({empleador}), espacios simples. */
 export function limpiar(texto: string): string {
   return texto
     .replace(/[{}]/g, "")
-    .replace(/ /g, " ")
-    .replace(/\s+/g, " ")
+    .replace(/\s+/g, " ") // \s ya cubre el espacio duro (U+00A0)
     .trim();
 }
 
@@ -138,4 +143,24 @@ export function extraerArticulos(html: string, urlPagina: string): Articulo[] {
   }
   cerrar();
   return articulos;
+}
+
+/** Revisa que el resultado del parser sea creíble antes de guardarlo; un corpus incompleto no debe pasar en silencio. */
+export const MINIMO_ARTICULOS = 450;
+
+export function validarArticulos(articulos: Articulo[]): { errores: string[]; avisos: string[] } {
+  const errores: string[] = [];
+  const avisos: string[] = [];
+  if (articulos.length < MINIMO_ARTICULOS) {
+    errores.push(`Solo ${articulos.length} artículos (se esperan al menos ${MINIMO_ARTICULOS}): la descarga parece incompleta.`);
+  }
+  const vacios = articulos.filter((a) => !a.texto.trim()).map((a) => a.numero);
+  if (vacios.length) errores.push(`Artículos sin texto: ${vacios.join(", ")}.`);
+
+  const enteros = new Set(articulos.map((a) => parseInt(a.numero, 10)).filter(Number.isFinite));
+  const maximo = Math.max(0, ...enteros);
+  const faltan: number[] = [];
+  for (let n = 1; n <= maximo; n++) if (!enteros.has(n)) faltan.push(n);
+  if (faltan.length) avisos.push(`Faltan números en la secuencia (1-${maximo}): ${faltan.slice(0, 20).join(", ")}${faltan.length > 20 ? "..." : ""}.`);
+  return { errores, avisos };
 }

@@ -1,9 +1,15 @@
 import { ChatAnthropic } from "@langchain/anthropic";
 import type pg from "pg";
 import * as z from "zod";
-import type { Articulo } from "./articulos.js";
-import { buscarArticulos, MODO_POR_DEFECTO, type Modo } from "./buscar.js";
-import { contieneFrase } from "./texto.js";
+import { normalizarNumero, type Articulo } from "./articulos.js";
+import { articulosMencionados, buscarArticulos, MODO_POR_DEFECTO, type Modo } from "./buscar.js";
+import { contarPalabras, contieneFrase } from "./texto.js";
+
+export { normalizarNumero };
+
+export const MODELO_POR_DEFECTO = "claude-sonnet-5-5";
+/** Una cita más corta que esto ("de", "trabajadores") coincidiría con casi cualquier artículo y no prueba nada. */
+export const MINIMO_PALABRAS_CITA = 5;
 
 // Sin límites numéricos: la salida estructurada nativa de Anthropic no los acepta.
 export const RespuestaSchema = z.object({
@@ -36,6 +42,8 @@ export interface Resultado {
   citas_rechazadas: RespuestaModelo["citas"];
   /** La respuesta dice tener respaldo pero ninguna cita resistió la verificación. */
   sin_respaldo: boolean;
+  /** Artículos que el texto de la respuesta menciona ("art. 64") sin una cita verificada que los respalde. */
+  referencias_sin_respaldo: string[];
   articulos_consultados: string[];
 }
 
@@ -59,19 +67,22 @@ export function contexto(articulos: Articulo[]): string {
     .join("\n\n");
 }
 
-/** "art. 167A", "Artículo 167 - a" y "167-A" son el mismo artículo. */
-export function normalizarNumero(articulo: string): string {
-  const n = articulo.replace(/^art(?:[ií]culo|\.)?\s*/i, "").trim().toUpperCase();
-  return n.replace(/^(\d+)\s*-?\s*([A-Z])$/, "$1-$2");
+/**
+ * Artículos que el texto de la respuesta nombra ("(art. 186)") y que ninguna cita verificada respalda.
+ * Sin esto, el modelo podría afirmar algo con "(art. 64)" y dejar de adorno una cita válida de otro artículo.
+ */
+export function referenciasSinRespaldo(respuesta: string, validas: Cita[]): string[] {
+  const respaldados = new Set(validas.map((c) => c.articulo));
+  return [...new Set(articulosMencionados(respuesta))].filter((n) => !respaldados.has(n));
 }
 
-/** Quita las citas que no aparecen literalmente en el artículo que dicen citar. */
+/** Quita las citas que no aparecen literalmente (y completas, no una palabra suelta) en el artículo que dicen citar. */
 export function verificarCitas(citas: RespuestaModelo["citas"], articulos: Map<string, Articulo>) {
   const validas: Cita[] = [];
   const rechazadas: RespuestaModelo["citas"] = [];
   for (const c of citas) {
     const a = articulos.get(normalizarNumero(c.articulo));
-    if (a && contieneFrase(a.texto, c.fragmento)) {
+    if (a && contarPalabras(c.fragmento) >= MINIMO_PALABRAS_CITA && contieneFrase(a.texto, c.fragmento)) {
       validas.push({ articulo: a.numero, titulo: a.titulo, fragmento: c.fragmento, url: a.url });
     } else {
       rechazadas.push(c);
@@ -80,8 +91,13 @@ export function verificarCitas(citas: RespuestaModelo["citas"], articulos: Map<s
   return { validas, rechazadas };
 }
 
-export function crearModelo(modelo = process.env.ANTHROPIC_MODEL ?? "claude-sonnet-5-5") {
+export function crearModelo(modelo = process.env.ANTHROPIC_MODEL ?? MODELO_POR_DEFECTO) {
   return new ChatAnthropic({ model: modelo }).withStructuredOutput(RespuestaSchema, { method: "jsonSchema" });
+}
+
+/** Lo único que `responder` necesita del modelo; permite probarlo con uno falso. */
+export interface ModeloRespuesta {
+  invoke(mensajes: { role: string; content: string }[]): Promise<RespuestaModelo>;
 }
 
 /** RAG completo: recupera artículos, pide la respuesta al modelo y verifica las citas. */
@@ -90,17 +106,16 @@ export async function responder(
   todos: Map<string, Articulo>,
   pregunta: string,
   modo: Modo = MODO_POR_DEFECTO,
-  modelo = crearModelo(),
+  modelo: ModeloRespuesta = crearModelo(),
 ): Promise<Resultado> {
   const numeros = await buscarArticulos(pool, pregunta, modo);
   const recuperados = numeros.map((n) => todos.get(n)).filter((a): a is Articulo => Boolean(a));
   const disponibles = new Map(recuperados.map((a) => [a.numero, a]));
 
-  const salida = await modelo.invoke([
+  const r = await modelo.invoke([
     { role: "system", content: INSTRUCCIONES },
     { role: "user", content: `Artículos:\n\n${contexto(recuperados)}\n\nPregunta: ${pregunta}` },
   ]);
-  const r = RespuestaSchema.parse(salida);
   const { validas, rechazadas } = verificarCitas(r.citas, disponibles);
 
   return {
@@ -110,6 +125,7 @@ export async function responder(
     citas: validas,
     citas_rechazadas: rechazadas,
     sin_respaldo: r.suficiente && validas.length === 0,
+    referencias_sin_respaldo: referenciasSinRespaldo(r.respuesta, validas),
     articulos_consultados: numeros,
   };
 }

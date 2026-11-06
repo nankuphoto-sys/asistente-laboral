@@ -1,8 +1,9 @@
 import "dotenv/config";
 import { readFile } from "node:fs/promises";
-import type { Articulo } from "./articulos.js";
 import { buscarArticulos, MODO_POR_DEFECTO, MODOS } from "./buscar.js";
-import { conectar } from "./db.js";
+import { conectar, verificarIndice } from "./db.js";
+import { leerArticulos } from "./datos.js";
+import { describirError } from "./errores.js";
 import { crearModelo, responder } from "./responder.js";
 
 /**
@@ -24,12 +25,13 @@ const soloRecuperacion = process.argv.includes("--solo-recuperacion");
 const casos: Caso[] = JSON.parse(await readFile("casos/preguntas.json", "utf8"));
 const dentro = casos.filter((c) => !c.fuera_de_alcance);
 const fuera = casos.filter((c) => c.fuera_de_alcance);
-const articulos: Articulo[] = JSON.parse(await readFile("datos/articulos.json", "utf8"));
+const { articulos, huella } = await leerArticulos();
 const todos = new Map(articulos.map((a) => [a.numero, a]));
 const pct = (n: number, d: number) => `${Math.round((n / d) * 100)} %`;
 const pool = conectar();
 
 try {
+  await verificarIndice(pool, articulos, huella);
   console.log(`Recuperación: ¿el artículo correcto queda entre los 6 primeros? (${dentro.length} preguntas)\n`);
   const filas: string[] = [];
   for (const modo of MODOS) {
@@ -57,10 +59,12 @@ try {
     let negativasCorrectas = 0;
     let rechazadas = 0;
     let sinRespaldo = 0;
+    let referenciasSueltas = 0;
     for (const c of casos) {
       const r = await responder(pool, todos, c.pregunta, MODO_POR_DEFECTO, modelo);
       rechazadas += r.citas_rechazadas.length;
       if (r.sin_respaldo) sinRespaldo++;
+      if (r.suficiente && r.referencias_sin_respaldo.length) referenciasSueltas++;
       let ok: boolean;
       if (c.fuera_de_alcance) {
         ok = !r.suficiente;
@@ -76,7 +80,11 @@ try {
     console.log(`\nDentro del Código: ${correctas}/${dentro.length} respondidas citando un artículo correcto y verificado.`);
     console.log(`Fuera del Código: ${negativasCorrectas}/${fuera.length} se negó a responder (lo correcto).`);
     console.log(`Citas rechazadas por la verificación: ${rechazadas}. Respuestas sin ninguna cita válida: ${sinRespaldo}.`);
+    console.log(`Respuestas que mencionan un artículo sin cita verificada: ${referenciasSueltas}.`);
   }
+} catch (error) {
+  console.error(describirError(error));
+  process.exitCode = 1;
 } finally {
   await pool.end();
 }

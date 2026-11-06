@@ -1,8 +1,8 @@
 import "dotenv/config";
-import { readFile } from "node:fs/promises";
-import type { Articulo } from "./articulos.js";
 import { MODO_POR_DEFECTO, MODOS, type Modo } from "./buscar.js";
-import { conectar } from "./db.js";
+import { conectar, verificarIndice } from "./db.js";
+import { leerArticulos } from "./datos.js";
+import { describirError } from "./errores.js";
 import { responder } from "./responder.js";
 
 const args = process.argv.slice(2);
@@ -22,11 +22,12 @@ if (!process.env.ANTHROPIC_API_KEY) {
   process.exit(1);
 }
 
-const articulos: Articulo[] = JSON.parse(await readFile("datos/articulos.json", "utf8"));
+const { articulos, huella } = await leerArticulos();
 const todos = new Map(articulos.map((a) => [a.numero, a]));
 const pool = conectar();
 
 try {
+  await verificarIndice(pool, articulos, huella);
   const inicio = Date.now();
   const r = await responder(pool, todos, pregunta, modoArg ?? MODO_POR_DEFECTO);
   const segundos = ((Date.now() - inicio) / 1000).toFixed(1);
@@ -37,16 +38,18 @@ try {
     for (const c of r.citas) console.log(`  - Art. ${c.articulo}${c.titulo ? ` (${c.titulo})` : ""}: "${c.fragmento}"\n    ${c.url}`);
   }
   if (r.citas_rechazadas.length) {
-    console.log(`\n(Se descartaron ${r.citas_rechazadas.length} cita(s) que no aparecen en el artículo indicado.)`);
+    console.log(`\n(Se descartaron ${r.citas_rechazadas.length} cita(s) que no aparecen completas en el artículo indicado.)`);
   }
   if (r.sin_respaldo) console.log("\nAviso: ninguna cita de esta respuesta se pudo verificar; tómala con cautela.");
+  else if (r.suficiente && r.referencias_sin_respaldo.length) {
+    console.log(
+      `\nAviso: la respuesta menciona el/los art. ${r.referencias_sin_respaldo.join(", ")} sin una cita verificada que lo respalde; revísalo en el Código.`,
+    );
+  }
   console.log(`\nArtículos consultados: ${r.articulos_consultados.join(", ")} · ${segundos} s`);
   console.log("Información general, no es asesoría legal. Texto del Código según la Secretaría del Senado.");
 } catch (error) {
-  const mensaje = error instanceof Error ? error.message : String(error);
-  if (mensaje.includes("ECONNREFUSED")) console.error("No pude conectarme a la base. ¿Corriste docker compose up -d?");
-  else if (mensaje.includes("401")) console.error("La API key no es válida. Revisa ANTHROPIC_API_KEY en tu archivo .env.");
-  else console.error(`No se pudo responder: ${mensaje}`);
+  console.error(`No se pudo responder: ${describirError(error)}`);
   process.exitCode = 1;
 } finally {
   await pool.end();

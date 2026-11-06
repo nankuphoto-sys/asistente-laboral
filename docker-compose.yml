@@ -1,6 +1,6 @@
 # Base de datos vectorial: PostgreSQL 16 con la extensión pgvector.
 #   docker compose up -d
-# Queda en localhost:5434 (5434 para no chocar con otros Postgres locales).
+# Queda en localhost:5434 (solo accesible desde tu máquina; 5434 para no chocar con otros Postgres locales).
 services:
   db:
     image: pgvector/pgvector:pg16
@@ -9,7 +9,7 @@ services:
       POSTGRES_PASSWORD: laboral
       POSTGRES_DB: laboral
     ports:
-      - "5434:5432"
+      - "127.0.0.1:5434:5432"
     volumes:
       - datos-vectores:/var/lib/postgresql/data
     healthcheck:

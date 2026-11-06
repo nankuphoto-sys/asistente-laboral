@@ -19,20 +19,40 @@ export function encabezado(a: Articulo): string {
   return `Artículo ${a.numero}${titulo}${seccion}`;
 }
 
-/** Corta un párrafo demasiado largo por oraciones. */
+/** Último recurso para una oración sin puntos más larga que el tope: se corta por palabras. */
+function cortarPorPalabras(texto: string): string[] {
+  const piezas: string[] = [];
+  let actual = "";
+  for (const palabra of texto.split(/\s+/)) {
+    if (actual && actual.length + palabra.length + 1 > TAMANO_OBJETIVO) {
+      piezas.push(actual);
+      actual = "";
+    }
+    actual = actual ? `${actual} ${palabra}` : palabra;
+  }
+  if (actual) piezas.push(actual);
+  return piezas;
+}
+
+/**
+ * Corta un párrafo demasiado largo por oraciones. Solo corta después de un punto o punto y coma
+ * seguido de mayúscula: "art. 186" o "1.200" no se parten.
+ */
 function cortarParrafo(parrafo: string): string[] {
   if (parrafo.length <= TAMANO_MAXIMO) return [parrafo];
-  const oraciones = parrafo.match(/[^.;]+[.;]+|\S[^.;]*$/g) ?? [parrafo];
+  const oraciones = parrafo
+    .split(/(?<=[.;])\s+(?=[A-ZÁÉÍÓÚÑ])/)
+    .flatMap((o) => (o.length > TAMANO_MAXIMO ? cortarPorPalabras(o) : [o]));
   const piezas: string[] = [];
   let actual = "";
   for (const o of oraciones) {
-    if (actual && actual.length + o.length > TAMANO_OBJETIVO) {
-      piezas.push(actual.trim());
+    if (actual && actual.length + o.length + 1 > TAMANO_OBJETIVO) {
+      piezas.push(actual);
       actual = "";
     }
-    actual += o;
+    actual = actual ? `${actual} ${o}` : o;
   }
-  if (actual.trim()) piezas.push(actual.trim());
+  if (actual) piezas.push(actual);
   return piezas;
 }
 

@@ -38,7 +38,7 @@ pregunta ─> bge-m3 ─> 6 artículos más cercanos ─> Claude responde citand
 - **Embeddings locales:** `bge-m3` (multilingüe) corriendo en Ollama. Sin costo por llamada; indexar todo el Código tarda unos 10 segundos con GPU.
 - **Base vectorial:** PostgreSQL 16 con `pgvector` (índice HNSW, distancia coseno) en Docker.
 - **Respuesta:** Claude con salida estructurada (`suficiente`, `respuesta`, `citas`). Solo puede usar los artículos recuperados.
-- **Verificación:** cada cita debe aparecer literalmente en el artículo que dice citar, y ese artículo debe estar entre los entregados. Si no, se descarta y se avisa.
+- **Verificación:** cada cita debe aparecer literalmente (y completa: mínimo 5 palabras, no una palabra suelta) en el artículo que dice citar, y ese artículo debe estar entre los entregados. Si no, se descarta y se avisa. Además se revisan los "(art. N)" escritos en el texto de la respuesta: si nombra un artículo que ninguna cita verificada respalda, se avisa. **Límite:** el código comprueba que las citas existan, no que el razonamiento del modelo sea correcto.
 
 ## Requisitos
 
@@ -57,12 +57,13 @@ npm run indexar           # fragmenta, calcula embeddings y llena la base (~10 s
 npm run preguntar -- "¿Cuántos días de vacaciones me tocan?"
 ```
 
-`datos/articulos.json` ya viene en el repositorio. Para actualizarlo desde el Senado: `npm run descargar` y `npm run preparar`.
+`datos/articulos.json` ya viene en el repositorio. Para actualizarlo desde el Senado: `npm run descargar`, `npm run preparar` y `npm run indexar`. El sitio del Senado solo responde por HTTP (sin cifrar): revisa con `git diff datos/articulos.json` que los cambios sean los esperados antes de reindexar. Si cambias el modelo de embeddings o `datos/articulos.json` sin reindexar, `preguntar` y `evaluar` se detienen con un aviso en vez de dar resultados sin sentido.
 
 ## Evaluación
 
 ```bash
-npm test                                 # 24 pruebas sin IA ni base de datos
+npm test                                 # 40 pruebas sin IA ni base de datos
+npm run check                            # typecheck + pruebas (lo que corre la CI)
 npm run evaluar -- --solo-recuperacion   # compara las 3 búsquedas (sin costo de API)
 npm run evaluar                          # además, respuestas con Claude
 ```
@@ -79,7 +80,7 @@ npm run evaluar                          # además, respuestas con Claude
 
 Se esperaba que la búsqueda híbrida ganara. No pasó, y la razón es útil: **la gente no habla como la ley**. "Que me paguen las vacaciones *en plata*" y "*compensación en dinero* de las vacaciones" casi no comparten palabras; los embeddings capturan que significan lo mismo, la búsqueda por palabras no.
 
-Antes de concluir se mejoró la búsqueda por palabras: Postgres no pondera por rareza como BM25 (IDF), y palabras como "trabajo" o "salario", que aparecen en cientos de artículos, dominaban el ranking. Ahora se descartan las palabras de la pregunta que aparecen en más del 10 % de los fragmentos (dato del propio índice, `ts_stat`). Eso subió la híbrida de 45 % a 68 % en primer lugar, pero no alcanzó a los vectores. Por eso el modo por defecto es `vector`; la híbrida queda disponible con `--modo=hibrido` (sirve, por ejemplo, para términos jurídicos exactos). No se ajustaron pesos hasta que la híbrida "ganara": con 22 preguntas eso sería acomodar el resultado a la prueba.
+Antes de concluir se mejoró la búsqueda por palabras: Postgres no pondera por rareza como BM25 (IDF), y palabras como "trabajo" o "salario", que aparecen en cientos de artículos, dominaban el ranking. Ahora se descartan las palabras de la pregunta que aparecen en más del 10 % de los fragmentos (dato del propio índice, `ts_stat`). Eso subió la híbrida de 45 % a 68 % en primer lugar, pero no alcanzó a los vectores. Por eso el modo por defecto es `vector`; la híbrida queda disponible con `--modo=hibrido` (sirve, por ejemplo, para términos jurídicos exactos). El umbral del 10 % se eligió mirando estas mismas 22 preguntas, así que la cifra de la híbrida (68 %) está ajustada sobre el propio conjunto de prueba y es optimista; la conclusión (los vectores ganan) no depende de ese ajuste, pero habría que confirmarla con preguntas nuevas.
 
 ### Respuestas (búsqueda por vectores + Claude)
 
@@ -101,13 +102,15 @@ Antes de concluir se mejoró la búsqueda por palabras: Postgres no pondera por 
 
 ```
 src/
-  descargar.ts    baja el Código desde el Senado (HTML)
+  descargar.ts    baja el Código desde el Senado (HTML, con reintentos y huellas SHA-256)
   articulos.ts    parser del HTML: número, título, sección y texto de cada artículo
-  preparar.ts     HTML -> datos/articulos.json
+  preparar.ts     HTML -> datos/articulos.json (valida que el corpus esté completo)
   fragmentos.ts   parte los artículos largos para indexarlos
   embeddings.ts   embeddings locales con Ollama (bge-m3)
-  db.ts           esquema de pgvector + índice de texto completo
-  indexar.ts      llena la base
+  db.ts           esquema de pgvector + texto completo, y comprobación de que el índice corresponde al modelo y a los datos
+  datos.ts        lee datos/articulos.json y calcula su huella
+  errores.ts      mensajes de error útiles (conexión, API key)
+  indexar.ts      llena la base en una transacción (si falla, queda el índice anterior)
   buscar.ts       búsqueda por vector, por texto e híbrida (RRF)
   responder.ts    pide la respuesta a Claude y verifica las citas
   preguntar.ts    comando para una pregunta

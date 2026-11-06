@@ -1,6 +1,6 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { extraerArticulos, type Articulo } from "./articulos.js";
+import { extraerArticulos, validarArticulos, type Articulo } from "./articulos.js";
 
 /** Convierte el HTML descargado en datos/articulos.json (un objeto por artículo). */
 const ORIGEN = join("fuentes", "html");
@@ -16,15 +16,30 @@ if (archivos.length === 0) {
 }
 
 const articulos: Articulo[] = [];
-const vistos = new Set<string>();
+const vistos = new Map<string, string>();
+const repetidos: string[] = [];
 for (const archivo of archivos) {
   const html = await readFile(join(ORIGEN, archivo), "utf8");
   const pagina = archivo === "cst_indice.html" ? "codigo_sustantivo_trabajo.html" : archivo.replace(/^cst/, "codigo_sustantivo_trabajo");
   for (const a of extraerArticulos(html, URL_BASE + pagina)) {
-    if (vistos.has(a.numero)) continue; // por si una página repite un artículo
-    vistos.add(a.numero);
+    const anterior = vistos.get(a.numero);
+    if (anterior !== undefined) {
+      // Una página puede repetir un artículo; si el texto es distinto, hay que mirarlo (se conserva el primero).
+      if (anterior !== a.texto) repetidos.push(a.numero);
+      continue;
+    }
+    vistos.set(a.numero, a.texto);
     articulos.push(a);
   }
+}
+
+const { errores, avisos } = validarArticulos(articulos);
+if (repetidos.length) avisos.push(`Artículos repetidos con texto distinto (se conservó el primero): ${repetidos.join(", ")}.`);
+for (const aviso of avisos) console.warn(`Aviso: ${aviso}`);
+if (errores.length) {
+  for (const e of errores) console.error(`Error: ${e}`);
+  console.error("No se escribió datos/articulos.json.");
+  process.exit(1);
 }
 
 await mkdir("datos", { recursive: true });

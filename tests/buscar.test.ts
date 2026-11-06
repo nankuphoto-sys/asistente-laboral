@@ -7,6 +7,13 @@ describe("articulosMencionados", () => {
     expect(articulosMencionados("Según el art. 185-A y el Artículo 64")).toEqual(["185-A", "64"]);
     expect(articulosMencionados("¿Cuántos días de vacaciones me tocan?")).toEqual([]);
   });
+
+  it("entiende la letra pegada al número, pero no confunde una palabra suelta ni el ordinal", () => {
+    expect(articulosMencionados("¿Y el art. 167A?")).toEqual(["167-A"]);
+    expect(articulosMencionados("el artículo 64 y el 65")).toEqual(["64"]);
+    expect(articulosMencionados("el artículo 4o dice")).toEqual(["4"]);
+    expect(articulosMencionados("art. 1000")).toEqual([]);
+  });
 });
 
 describe("consultaDeTexto", () => {

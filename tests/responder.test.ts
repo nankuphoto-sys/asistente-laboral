@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Articulo } from "../src/articulos.js";
-import { contexto, normalizarNumero, verificarCitas } from "../src/responder.js";
+import { contexto, normalizarNumero, referenciasSinRespaldo, verificarCitas } from "../src/responder.js";
 
 const art = (numero: string, texto: string, derogado = false): Articulo => ({
   numero,
@@ -54,6 +54,35 @@ describe("verificarCitas", () => {
     );
     expect(validas).toHaveLength(0);
     expect(rechazadas).toHaveLength(3);
+  });
+});
+
+describe("verificarCitas: citas triviales", () => {
+  it("rechaza un fragmento demasiado corto aunque aparezca en el artículo", () => {
+    const { validas, rechazadas } = verificarCitas(
+      [
+        { articulo: "186", fragmento: "trabajadores" },
+        { articulo: "186", fragmento: "de" },
+      ],
+      disponibles,
+    );
+    expect(validas).toHaveLength(0);
+    expect(rechazadas).toHaveLength(2);
+  });
+});
+
+describe("referenciasSinRespaldo", () => {
+  const validas = verificarCitas(
+    [{ articulo: "186", fragmento: "derecho a quince (15) dias habiles consecutivos de vacaciones" }],
+    disponibles,
+  ).validas;
+
+  it("no marca los artículos que tienen una cita verificada", () => {
+    expect(referenciasSinRespaldo("Tienes quince días hábiles (art. 186).", validas)).toEqual([]);
+  });
+
+  it("marca el artículo nombrado en el texto que ninguna cita respalda", () => {
+    expect(referenciasSinRespaldo("Son quince días (art. 186) y se indemniza (art. 64).", validas)).toEqual(["64"]);
   });
 });
 

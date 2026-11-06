@@ -41,4 +41,15 @@ describe("fragmentar", () => {
     expect(f.length).toBeGreaterThan(1);
     expect(f.every((x) => x.contenido.length < TAMANO_MAXIMO + 200)).toBe(true);
   });
+
+  it("no corta una referencia como 'art. 186' ni un número como '1.200'", () => {
+    const parrafo = "Conforme al art. 186 y al valor de 1.200 pesos se paga lo debido. ".repeat(40);
+    for (const x of fragmentar(articulo(parrafo))) expect(x.contenido).not.toMatch(/art\.\n|\b1\.\n/);
+  });
+
+  it("corta por palabras una oración sin puntos más larga que el máximo", () => {
+    const f = fragmentar(articulo(`${"palabra ".repeat(600)}\n2. Otro numeral.`));
+    expect(f.length).toBeGreaterThan(1);
+    expect(f.every((x) => x.contenido.length < TAMANO_MAXIMO + 200)).toBe(true);
+  });
 });
